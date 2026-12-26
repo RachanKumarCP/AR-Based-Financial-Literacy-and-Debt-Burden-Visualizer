@@ -2,53 +2,42 @@ using UnityEngine;
 
 namespace DebtSight
 {
-    /// <summary>
-    /// Reference implementation of IDebtVisualizer for Unity AR.
-    /// Attach this script to the 3D visual object (Rice Sack or Coin Stack).
-    /// Owned and customizable by Rakesh.
-    /// </summary>
     public class DebtVisualizerReference : MonoBehaviour, IDebtVisualizer
     {
         [Header("Burden Scaling (Size)")]
-        [Tooltip("Scale of 3D object when burden is 0.0")]
-        public Vector3 minScale = new Vector3(0.3f, 0.3f, 0.3f);
+        [Tooltip("Scale multiplier at minimum debt (0.25 = 25% of original size)")]
+        public float minScaleMultiplier = 0.25f;
 
-        [Tooltip("Scale of 3D object when burden is 1.0")]
-        public Vector3 maxScale = new Vector3(1.5f, 1.5f, 1.5f);
+        [Tooltip("Scale multiplier at maximum debt (2.5 = 250% of original size)")]
+        public float maxScaleMultiplier = 2.5f;
 
-        [Tooltip("Smoothing speed for size transitions")]
-        public float scaleLerpSpeed = 5f;
+        public float scaleLerpSpeed = 10f;
 
-        [Header("Risk Tinting (Darkness)")]
-        [Tooltip("Object color tint under low risk (0.0)")]
-        public Color safeColor = new Color(0.9f, 0.85f, 0.7f); // Natural burlap / golden
-
-        [Tooltip("Object color tint under severe default risk (1.0)")]
-        public Color dangerColor = new Color(0.2f, 0.05f, 0.05f); // Dark / charred / warning
+        [Header("Risk Tinting (Color)")]
+        public Color safeColor = new Color(1.0f, 0.84f, 0.0f); // Bright Gold
+        public Color dangerColor = new Color(1.0f, 0.05f, 0.05f); // Deep Crimson Red
 
         public Renderer targetRenderer;
 
         [Header("Risk Shaking (Instability)")]
-        [Tooltip("Maximum shake offset distance in meters at risk = 1.0")]
-        public float maxShakeOffset = 0.03f;
+        public float maxShakeOffset = 0.05f;
+        public float shakeFrequency = 30f;
 
-        [Tooltip("Shake frequency (vibrations per second)")]
-        public float shakeFrequency = 25f;
-
-        // Current internal targets
-        private float _targetBurden = 0.5f;
-        private float _targetRisk = 0.2f;
+        private float _targetBurden = 1.0f;
+        private float _targetRisk = 0.9f;
         private Vector3 _basePosition;
-        private MaterialPropertyBlock _propBlock;
+        private Vector3 _initialScale;
+        private Renderer[] _allRenderers;
 
         private void Awake()
         {
             _basePosition = transform.localPosition;
-            _propBlock = new MaterialPropertyBlock();
+            _initialScale = transform.localScale;
 
-            if (targetRenderer == null)
+            _allRenderers = GetComponentsInChildren<Renderer>(true);
+            if (targetRenderer == null && _allRenderers.Length > 0)
             {
-                targetRenderer = GetComponentInChildren<Renderer>();
+                targetRenderer = _allRenderers[0];
             }
         }
 
@@ -71,37 +60,66 @@ namespace DebtSight
 
         private void UpdateScale()
         {
+            Vector3 minScale = _initialScale * minScaleMultiplier;
+            Vector3 maxScale = _initialScale * maxScaleMultiplier;
+
             Vector3 desiredScale = Vector3.Lerp(minScale, maxScale, _targetBurden);
             transform.localScale = Vector3.Lerp(transform.localScale, desiredScale, Time.deltaTime * scaleLerpSpeed);
         }
 
         private void UpdateTint()
         {
-            if (targetRenderer == null) return;
+            if (_allRenderers == null || _allRenderers.Length == 0)
+            {
+                _allRenderers = GetComponentsInChildren<Renderer>(true);
+                if (_allRenderers == null || _allRenderers.Length == 0) return;
+            }
 
             Color currentColor = Color.Lerp(safeColor, dangerColor, _targetRisk);
+            Color emissionColor = Color.Lerp(Color.black, dangerColor * 2.0f, _targetRisk);
 
-            targetRenderer.GetPropertyBlock(_propBlock);
-            _propBlock.SetColor("_Color", currentColor);
-            _propBlock.SetColor("_BaseColor", currentColor); // Supports URP Lit shader
-            targetRenderer.SetPropertyBlock(_propBlock);
+            foreach (Renderer rend in _allRenderers)
+            {
+                if (rend == null) continue;
+
+                foreach (Material mat in rend.materials)
+                {
+                    if (mat == null) continue;
+
+                    if (mat.HasProperty("_BaseColor"))
+                        mat.SetColor("_BaseColor", currentColor);
+
+                    if (mat.HasProperty("_Color"))
+                        mat.SetColor("_Color", currentColor);
+
+                    if (mat.HasProperty("_BaseColorFactor"))
+                        mat.SetColor("_BaseColorFactor", currentColor);
+
+                    // Red emission glow (cuts through any baked texture)
+                    if (mat.HasProperty("_EmissionColor"))
+                    {
+                        mat.EnableKeyword("_EMISSION");
+                        mat.SetColor("_EmissionColor", emissionColor);
+                    }
+
+                    mat.color = currentColor;
+                }
+            }
         }
 
         private void UpdateShake()
         {
-            if (_targetRisk < 0.2f)
+            if (_targetRisk < 0.25f)
             {
-                // Stable, negligible vibration
                 transform.localPosition = _basePosition;
                 return;
             }
 
-            // High risk causes rapid shaking vibration
-            float intensity = Mathf.InverseLerp(0.2f, 1.0f, _targetRisk) * maxShakeOffset;
-            float offsetX = (Mathf.PerlinNoise(Time.time * shakeFrequency, 0.0f) - 0.5f) * 2f * intensity;
-            float offsetZ = (Mathf.PerlinNoise(0.0f, Time.time * shakeFrequency) - 0.5f) * 2f * intensity;
+            float intensity = Mathf.InverseLerp(0.25f, 1.0f, _targetRisk) * maxShakeOffset;
+            float offsetX = (Mathf.PerlinNoise(Time.time * shakeFrequency, 0.0f) - 0.5f) * 2.0f * intensity;
+            float offsetZ = (Mathf.PerlinNoise(0.0f, Time.time * shakeFrequency) - 0.5f) * 2.0f * intensity;
 
-            transform.localPosition = _basePosition + new Vector3(offsetX, 0f, offsetZ);
+            transform.localPosition = _basePosition + new Vector3(offsetX, 0, offsetZ);
         }
     }
 }
